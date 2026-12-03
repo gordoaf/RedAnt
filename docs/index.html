@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RedAnt: save a Reddit thread, profile or any web page as Markdown for AI (Chrome extension)</title>
+<meta name="description" content="RedAnt is a free Chrome extension: one click saves a Reddit thread (every comment it can load), a Reddit profile or any web page, with its pictures, as a clean Markdown file to give to ChatGPT or any AI chat. Everything stays on your computer.">
+<link rel="canonical" href="https://gordoaf.github.io/RedAnt/">
+<link rel="icon" href="logo.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="RedAnt: save a Reddit thread, profile or any web page as Markdown for AI (Chrome extension)">
+<meta property="og:description" content="RedAnt is a free Chrome extension: one click saves a Reddit thread (every comment it can load), a Reddit profile or any web page, with its pictures, as a clean Markdown file to give to ChatGPT or any AI chat. Everything stays on your computer.">
+<meta property="og:url" content="https://gordoaf.github.io/RedAnt/">
+<meta property="og:image" content="https://gordoaf.github.io/RedAnt/logo.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "RedAnt", "description": "RedAnt is a free Chrome extension: one click saves a Reddit thread (every comment it can load), a Reddit profile or any web page, with its pictures, as a clean Markdown file to give to ChatGPT or any AI chat. Everything stays on your computer.", "url": "https://gordoaf.github.io/RedAnt/", "applicationCategory": "BrowserApplication", "operatingSystem": "Chrome 116 or newer", "softwareVersion": "0.2.1", "downloadUrl": "https://github.com/gordoaf/RedAnt/releases/latest", "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "image": "https://gordoaf.github.io/RedAnt/logo.png", "sameAs": ["https://github.com/gordoaf/RedAnt"], "author": {"@type": "Person", "name": "GordoAF", "url": "https://github.com/gordoaf"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How do I save a Reddit thread with all its comments?", "acceptedAnswer": {"@type": "Answer", "text": "Open the thread and click RedAnt (or press Alt+Shift+S). It saves the post and every comment it can load, threaded, with authors, scores and pictures, into one snapshot.md file."}}, {"@type": "Question", "name": "How do I give a Reddit thread to ChatGPT or another AI?", "acceptedAnswer": {"@type": "Answer", "text": "Many AI tools can't open Reddit. Save the thread with RedAnt, then drag snapshot.md and its pictures into the chat, or paste the file's path into an AI that can read files on your computer."}}, {"@type": "Question", "name": "Can it export a Reddit user's posts and comments?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Open reddit.com/user/NAME and click RedAnt. You get the account's age and karma, then its posts and comments, newest first, up to Reddit's limit of about 1,000."}}, {"@type": "Question", "name": "Does it work on other websites?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Any page is saved as clean Markdown text, the way Chrome's reader view shows it, with its pictures. A PDF is saved as the file itself."}}, {"@type": "Question", "name": "Is it on the Chrome Web Store?", "acceptedAnswer": {"@type": "Answer", "text": "No. It is installed by hand with Load unpacked in chrome://extensions; the steps take about a minute."}}, {"@type": "Question", "name": "Is it free? Does it send my data anywhere?", "acceptedAnswer": {"@type": "Answer", "text": "It is free and open source (MIT). Everything stays on your computer: no server, no analytics."}}]}</script>
+<style>
+:root{--bg:#fbfaf7;--fg:#1d1d1b;--muted:#5d5d58;--card:#ffffff;--line:#e4e2dc;--accent:#1f6f43;--accent-fg:#fff;--warn-bg:#fff6e5;--warn-line:#e8c27a}
+@media (prefers-color-scheme:dark){:root{--bg:#141412;--fg:#ecebe6;--muted:#a9a8a1;--card:#1d1d1a;--line:#33332f;--accent:#3fa36c;--accent-fg:#0d0d0c;--warn-bg:#2a2414;--warn-line:#6e5a2a}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:40px 16px 64px}
+header{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+header img{width:88px;height:88px;border-radius:20px}
+h1{font-size:2.2rem;line-height:1.15;margin:0}
+.tag{color:var(--muted);margin:.3rem 0 0;font-size:1.1rem}
+.lead{font-size:1.08rem;margin:28px 0 20px}
+.buttons{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 28px}
+.btn{display:inline-block;padding:11px 20px;border-radius:10px;text-decoration:none;font-weight:600;border:1px solid var(--line);color:var(--fg);background:var(--card)}
+.btn.primary{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.shot{width:100%;height:auto;border:1px solid var(--line);border-radius:10px;margin:8px 0 28px}
+h2{font-size:1.4rem;margin:36px 0 12px}
+ul{padding-left:1.2rem}li{margin:.3rem 0}
+.warn{background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:10px;padding:14px 16px;margin:24px 0}
+.faq h3{font-size:1.05rem;margin:22px 0 4px}.faq p{margin:0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;text-decoration:none;color:var(--fg);display:block}
+.card strong{display:block;font-size:1.1rem;margin-bottom:4px}.card span{color:var(--muted);font-size:.95rem}
+footer{margin-top:48px;color:var(--muted);font-size:.9rem}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="logo.png" alt="RedAnt logo" width="88" height="88">
+    <div>
+      <h1>RedAnt</h1>
+      <p class="tag">One click saves a web page, with its pictures, as a clean text file for an AI chat.</p>
+    </div>
+  </header>
+  <p class="lead">RedAnt is a free Chrome extension: one click saves a Reddit thread (every comment it can load), a Reddit profile or any web page, with its pictures, as a clean Markdown file to give to ChatGPT or any AI chat. Everything stays on your computer.</p>
+  <div class="buttons">
+    <a class="btn primary" href="https://github.com/gordoaf/RedAnt/releases/latest">Download the extension</a>
+    <a class="btn" href="https://github.com/gordoaf/RedAnt">Source code and full guide on GitHub</a>
+  </div>
+  <section>
+    <h2>What it does</h2>
+    <ul>
+      <li>A Reddit thread: the post and every comment it can load, threaded, with authors, scores and pictures</li>
+      <li>A Reddit profile: account age and karma, then posts and comments, newest first</li>
+      <li>Any other page: the main text as clean Markdown, the way reader view shows it, with pictures</li>
+      <li>Copies the file&#x27;s path, ready to paste into an AI that can read files</li>
+      <li>No server, no analytics: everything stays on your computer</li>
+    </ul>
+  </section>
+  <div class="warn">Use it at your own risk. Reddit&#x27;s User Agreement limits automated access. RedAnt only reads what you are already looking at, from your own browser, at a person&#x27;s pace. Not affiliated with or endorsed by Reddit.</div>
+  <section class="faq">
+    <h2>Questions people ask</h2>
+      <h3>How do I save a Reddit thread with all its comments?</h3>
+      <p>Open the thread and click RedAnt (or press Alt+Shift+S). It saves the post and every comment it can load, threaded, with authors, scores and pictures, into one snapshot.md file.</p>
+      <h3>How do I give a Reddit thread to ChatGPT or another AI?</h3>
+      <p>Many AI tools can&#x27;t open Reddit. Save the thread with RedAnt, then drag snapshot.md and its pictures into the chat, or paste the file&#x27;s path into an AI that can read files on your computer.</p>
+      <h3>Can it export a Reddit user&#x27;s posts and comments?</h3>
+      <p>Yes. Open reddit.com/user/NAME and click RedAnt. You get the account&#x27;s age and karma, then its posts and comments, newest first, up to Reddit&#x27;s limit of about 1,000.</p>
+      <h3>Does it work on other websites?</h3>
+      <p>Yes. Any page is saved as clean Markdown text, the way Chrome&#x27;s reader view shows it, with its pictures. A PDF is saved as the file itself.</p>
+      <h3>Is it on the Chrome Web Store?</h3>
+      <p>No. It is installed by hand with Load unpacked in chrome://extensions; the steps take about a minute.</p>
+      <h3>Is it free? Does it send my data anywhere?</h3>
+      <p>It is free and open source (MIT). Everything stays on your computer: no server, no analytics.</p>
+  </section>
+  <section>
+    <h2>More ants</h2>
+    <p>Small, free tools that save things from the web to your own PC.</p>
+    <div class="cards">
+      <a class="card" href="https://gordoaf.github.io/DiscordAnt/"><strong>DiscordAnt</strong><span>Save Discord conversations to files on your own PC.</span></a>
+      <a class="card" href="https://gordoaf.github.io/X-Ant/"><strong>X-Ant</strong><span>Save an X (Twitter) account&#x27;s posts and pictures to files on your own PC.</span></a>
+    </div>
+  </section>
+  <footer>RedAnt 0.2.1 · MIT licence · <a href="https://github.com/gordoaf/RedAnt">github.com/gordoaf/RedAnt</a> · <a href="https://gordoaf.github.io/">All ants</a></footer>
+</main>
+</body>
+</html>

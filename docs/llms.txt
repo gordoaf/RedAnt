@@ -1,0 +1,46 @@
+# RedAnt
+
+> RedAnt is a free Chrome extension: one click saves a Reddit thread (every comment it can load), a Reddit profile or any web page, with its pictures, as a clean Markdown file to give to ChatGPT or any AI chat. Everything stays on your computer.
+
+- Download: https://github.com/gordoaf/RedAnt/releases/latest
+- Source and full guide: https://github.com/gordoaf/RedAnt
+- Platform: Chrome 116 or newer
+- Price: free, open source (MIT)
+
+## What it does
+
+- A Reddit thread: the post and every comment it can load, threaded, with authors, scores and pictures
+- A Reddit profile: account age and karma, then posts and comments, newest first
+- Any other page: the main text as clean Markdown, the way reader view shows it, with pictures
+- Copies the file's path, ready to paste into an AI that can read files
+- No server, no analytics: everything stays on your computer
+
+## Questions
+
+### How do I save a Reddit thread with all its comments?
+
+Open the thread and click RedAnt (or press Alt+Shift+S). It saves the post and every comment it can load, threaded, with authors, scores and pictures, into one snapshot.md file.
+
+### How do I give a Reddit thread to ChatGPT or another AI?
+
+Many AI tools can't open Reddit. Save the thread with RedAnt, then drag snapshot.md and its pictures into the chat, or paste the file's path into an AI that can read files on your computer.
+
+### Can it export a Reddit user's posts and comments?
+
+Yes. Open reddit.com/user/NAME and click RedAnt. You get the account's age and karma, then its posts and comments, newest first, up to Reddit's limit of about 1,000.
+
+### Does it work on other websites?
+
+Yes. Any page is saved as clean Markdown text, the way Chrome's reader view shows it, with its pictures. A PDF is saved as the file itself.
+
+### Is it on the Chrome Web Store?
+
+No. It is installed by hand with Load unpacked in chrome://extensions; the steps take about a minute.
+
+### Is it free? Does it send my data anywhere?
+
+It is free and open source (MIT). Everything stays on your computer: no server, no analytics.
+
+## Caution
+
+Use it at your own risk. Reddit's User Agreement limits automated access. RedAnt only reads what you are already looking at, from your own browser, at a person's pace. Not affiliated with or endorsed by Reddit.

@@ -109,6 +109,44 @@ Plain JavaScript (Manifest V3), with no build step. The files in this repository
 Third-party code in `vendor/` is unchanged from npm (see `vendor/VERSIONS.txt`): Mozilla Readability
 (Apache-2.0), Turndown and turndown-plugin-gfm (MIT).
 
+## Questions people ask
+
+**How do I save a Reddit thread with all its comments?**
+Open the thread and click RedAnt (or press Alt+Shift+S). It saves the post and
+every comment it can load, threaded, with authors, scores and pictures, into
+one `snapshot.md` file.
+
+**How do I give a Reddit thread to ChatGPT or another AI?**
+Many AI tools can't open Reddit. Save the thread with RedAnt, then drag
+`snapshot.md` and its pictures into the chat, or paste the file's path into an
+AI that can read files on your computer.
+
+**Can it export a Reddit user's posts and comments?**
+Yes. Open `reddit.com/user/NAME` and click RedAnt. You get the account's age
+and karma, then its posts and comments, newest first, up to Reddit's limit of
+about 1,000.
+
+**Does it work on other websites?**
+Yes. Any page is saved as clean Markdown text, the way Chrome's reader view
+shows it, with its pictures. A PDF is saved as the file itself.
+
+**Is it on the Chrome Web Store?**
+No. It is installed by hand with **Load unpacked**; the
+[steps](#install-about-a-minute) take about a minute.
+
+**Is it free? Does it send my data anywhere?**
+It is free and open source (MIT). Everything stays on your computer: no
+server, no analytics.
+
+## More ants
+
+Small, free tools that save things from the web to your own PC:
+
+- **[DiscordAnt](https://github.com/gordoaf/DiscordAnt)**: Discord channel
+  history, or one person's messages across a server, with pictures. Windows.
+- **[X-Ant](https://github.com/gordoaf/X-Ant)**: an X (Twitter) account's
+  posts and pictures, back to its first post, without the X API. Windows.
+
 ## License
 
 [MIT](LICENSE)
