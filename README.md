@@ -3,7 +3,7 @@
 # RedAnt
 
 RedAnt is a Chrome extension that saves a web page as a clean text file, with its pictures, so you
-can hand it to an AI chat or keep it.
+can hand it to an AI chat or keep it. It can also save a whole subreddit, back to a date you pick.
 
 One click saves the page into a folder in your Downloads and copies the file's path. Paste that path
 into an AI that can read files on your computer, or drag the file and its pictures into a chat. No
@@ -15,6 +15,8 @@ It is built for Reddit, which many AI tools can't open:
   so replies stay under the comment they answer), and the pictures in the post and the comments;
 - **a Reddit profile:** the account's age and karma, then its posts and comments, newest first, with
   pictures;
+- **a whole subreddit:** every post back to a date you pick, each with all its comments and pictures,
+  and a list of the posts to start from;
 - **any other page:** the main text, the way Chrome's reader view shows it (menus and ads removed),
   and its pictures;
 - **a PDF:** the file itself.
@@ -57,6 +59,20 @@ the popup doesn't stop it. When it finishes, the path is on your clipboard, for 
 For a profile, open `reddit.com/user/NAME` and click RedAnt the same way. It follows the tab you're
 on: **Posts**, **Comments**, or **Overview** for both.
 
+### A whole subreddit
+
+Open `reddit.com/r/NAME` and click RedAnt. Pick how far back to go (a date, or 1 day, 1 week, 1 month
+or 1 year) and click **Start**. RedAnt lists the posts from that date on, then saves each one with all
+its comments and pictures. The popup shows how many posts are done and roughly how long is left. (On a subreddit, the
+keyboard shortcut opens the popup so you can pick the date.)
+
+- A big run can take an hour or more, because RedAnt goes at a polite pace and waits whenever Reddit
+  asks it to. Keep the tab open on Reddit until it finishes. Other tabs are fine, and closing the popup
+  doesn't stop it. RedAnt keeps the computer and its screen from going to sleep until it's done.
+- **Stop** ends the run early and keeps everything saved so far.
+- The path copied at the end is `index.md`: what you asked for, what was saved, and one line per post
+  pointing to its file.
+
 Each snapshot folder holds:
 
 | File | What it is |
@@ -64,6 +80,11 @@ Each snapshot folder holds:
 | `snapshot.md` | The file to hand over. Plain text. The top gives its exact size (lines, words, characters), so whoever reads it knows what's coming. Thread comments are numbered by position: [2.1] is the first reply to comment [2]. |
 | `images/` | The pictures. Each one is named in `snapshot.md` where it appeared. A picture posted more than once (the same address, or the same image under a new address) is saved once, and every mention points to that file. |
 | `raw.json` | Reddit only: everything Reddit sent, untouched, in case you ever need it. |
+
+A subreddit folder holds `index.md` (the file to hand over), a `posts` folder with one file per post
+(each laid out like `snapshot.md`) and the shared `images` folder. It has no `raw.json`, which would be
+very large. While a subreddit run is going, Chrome's download bubble stays hidden and the saved files
+are kept out of Chrome's download list; only `index.md` is listed there.
 
 ## Privacy
 
@@ -83,6 +104,10 @@ Then it clicks "load more comments" for you: up to 40 extra requests, 1.2 second
 refuses the data request, it falls back to saving the comments showing on screen, and the file says
 so. Profiles are read 100 items at a time, up to Reddit's own limit of about 1,000.
 
+For a subreddit, it reads the list of posts from the subreddit's own pages, the same pieces the page
+loads as you scroll (about 25 posts each, 1.2 seconds apart). Then it reads each post and its
+comments the same way as a single thread.
+
 ## Limits
 
 - **Very big threads:** anything past 40 "load more" requests is skipped, and `snapshot.md` says how
@@ -93,17 +118,21 @@ so. Profiles are read 100 items at a time, up to Reddit's own limit of about 1,0
 - **Other sites:** only what has loaded. On endless-scroll pages, scroll down first.
 - **Profiles:** posts and comments that were deleted or removed don't appear, because Reddit doesn't
   list them.
+- **Subreddits:** Reddit only lists a subreddit's newest ~1,000 posts. On a quiet subreddit that can
+  go back years; on a busy one, only days. When it doesn't reach your date, RedAnt adds older posts
+  from Reddit's top-post lists, which only hold the most upvoted ones. `index.md` says how far the full
+  list reached and what may be missing. Deleted and removed posts aren't listed either.
 - Chrome doesn't let extensions run on its own pages (`chrome://`, the Web Store).
 
 ## For developers
 
 Plain JavaScript (Manifest V3), with no build step. The files in this repository are the extension.
 
-- `background.js` runs each snapshot. `lib/reddit.js`, `lib/profile.js` and `lib/page.js` turn what
-  was read into `snapshot.md`. `lib/inject.js` runs inside the page. `lib/pictures.js` saves pictures
+- `background.js` runs each snapshot. `lib/reddit.js`, `lib/profile.js`, `lib/subreddit.js` and
+  `lib/page.js` turn what was read into the saved files. `lib/inject.js` runs inside the page. `lib/pictures.js` saves pictures
   without repeats.
 - Tests: `python tests/run_tests.py` runs them all in headless Chrome, with a throwaway profile and
-  the network blocked.
+  the network blocked. `tests/flow.html` runs whole snapshots against a pretend Reddit.
 - Icons: `python tools/make_icons.py` redraws them (needs Pillow).
 
 Third-party code in `vendor/` is unchanged from npm (see `vendor/VERSIONS.txt`): Mozilla Readability
@@ -125,6 +154,13 @@ AI that can read files on your computer.
 Yes. Open `reddit.com/user/NAME` and click RedAnt. You get the account's age
 and karma, then its posts and comments, newest first, up to Reddit's limit of
 about 1,000.
+
+**Can it download every post and comment in a subreddit?**
+Yes, back to a date you pick. Open `reddit.com/r/NAME`, click RedAnt, choose
+the date and click Start. Each post is saved with all its comments and
+pictures, and `index.md` lists them all. Reddit only lists a subreddit's
+newest ~1,000 posts, so on a very busy subreddit some older, less upvoted
+posts can be missing; `index.md` says so when that happens.
 
 **Does it work on other websites?**
 Yes. Any page is saved as clean Markdown text, the way Chrome's reader view

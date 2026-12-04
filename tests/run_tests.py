@@ -19,7 +19,9 @@ CHROME_CANDIDATES = [
     r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
     os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
 ]
-PAGES = ["unit.html", "page.html", "page.html#short", "shreddit.html", "smoke.html"]
+# page -> how much pretend time it may use (ms). The flow tests sit through Reddit pauses, so they get more.
+PAGES = {"unit.html": 8000, "page.html": 8000, "page.html#short": 8000, "shreddit.html": 8000, "smoke.html": 8000,
+         "flow.html": 900000}
 
 
 def chrome_path() -> str:
@@ -29,13 +31,13 @@ def chrome_path() -> str:
     sys.exit("Chrome not found")
 
 
-def run_page(chrome: str, profile: str, page: str) -> str:
+def run_page(chrome: str, profile: str, page: str, budget: int) -> str:
     name, _, frag = page.partition("#")
     url = (ROOT / "tests" / name).as_uri() + (f"#{frag}" if frag else "")
     cmd = [chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
            "--disable-extensions", f"--user-data-dir={profile}", "--allow-file-access-from-files",
            "--host-resolver-rules=MAP * ~NOTFOUND",  # no network: results never depend on outside sites
-           "--virtual-time-budget=8000", "--dump-dom", url]
+           f"--virtual-time-budget={budget}", "--dump-dom", url]
     out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     m = re.search(r'<pre id="results">(.*?)</pre>', out.stdout, re.S)
     return html.unescape(m.group(1)) if m else f"NO RESULTS (stderr: {out.stderr[-500:]})"
@@ -60,8 +62,8 @@ def main() -> int:
     print("manifest:", "OK" if not problems else problems)
     total_fail += len(problems)
     with tempfile.TemporaryDirectory(prefix="redant_test_") as profile:
-        for page in PAGES:
-            res = run_page(chrome, profile, page)
+        for page, budget in PAGES.items():
+            res = run_page(chrome, profile, page, budget)
             fails = [ln for ln in res.splitlines() if ln.startswith(("FAIL", "CRASH", "NO RESULTS"))]
             summary = next((ln for ln in res.splitlines() if ln.startswith("SUMMARY")), "SUMMARY missing")
             print(f"{page:18} {summary}")

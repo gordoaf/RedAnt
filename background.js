@@ -1,15 +1,17 @@
 // RedAnt background worker. Runs one snapshot at a time:
 //   Reddit thread -> full comment tree + pictures;  Reddit profile -> the user's posts and comments + pictures;
+//   subreddit -> every post back to a chosen date, each with its comments + pictures;
 //   PDF -> the file itself;  any other page -> main text + pictures.
-// Everything lands in Downloads/RedAnt/<date>_<name>/ and the path of snapshot.md is copied to the clipboard.
+// Everything lands in Downloads/RedAnt/<date>_<name>/ and the path of the main file is copied to the clipboard.
 import {
-  VERSION, ROOT_DIR, sleep, slug, folderStamp, utcStamp, extFromUrl, baseName, cleanUrl, fillSizeLine, fmtInt,
+  VERSION, ROOT_DIR, sleep, slug, folderStamp, utcStamp, extFromUrl, baseName, cleanUrl, fillSizeLine, fmtInt, pad,
 } from './lib/util.js';
 import * as R from './lib/reddit.js';
 import * as P from './lib/profile.js';
+import * as S from './lib/subreddit.js';
 import { newPictureBook, savePictures, pictureCounts } from './lib/pictures.js';
 import { renderPage } from './lib/page.js';
-import { extractPage, scrapeRedditDom } from './lib/inject.js';
+import { extractPage, scrapeRedditDom, readRedditFeed } from './lib/inject.js';
 
 const LIMITS = {
   moreRequests: 40,      // extra "load more comments" requests per thread (each brings up to 100 comments)
@@ -21,14 +23,31 @@ const LIMITS = {
   profilePictures: 40,
   pagePictures: 60,
   pictureCandidates: 300, // most pictures listed per snapshot (the ones past the limit show as not saved)
+  listPages: 15,          // pages of 100 per post list; Reddit stops listing at about 1,000 anyway
+  feedPages: 80,          // pieces of a subreddit's own page (about 25 posts each), when the list is refused as data
+  postFailures: 5,        // a subreddit run stops after this many posts in a row fail
+  tabWaitMs: 10 * 60_000, // how long a subreddit run waits for its tab to come back to Reddit
 };
 
 let running = false;
 let job = null;
 let badgeTimer = null;
+let stopRequested = false;  // the Stop button (subreddit runs)
+let quietDownloads = false; // subreddit runs keep their many files out of Chrome's download list
 
-// If the worker was stopped in the middle of a job, make sure Chrome's download bubble is back on.
+// If the worker was stopped in the middle of a job, make sure Chrome's download bubble is back on,
+// the computer is allowed to sleep again, and the popup isn't left showing a job that can't finish.
 chrome.downloads.setUiOptions?.({ enabled: true })?.catch?.(() => {});
+allowSleep();
+chrome.storage.session.get('lastJob').then((got) => {
+  const last = got?.lastJob;
+  if (running || last?.status !== 'running') return;
+  job = last;
+  update({
+    status: 'error', finishedAt: Date.now(), step: 'Interrupted',
+    error: 'Chrome stopped RedAnt before it finished (the browser or the extension restarted). Files saved before that are in Downloads\\RedAnt.',
+  });
+}).catch(() => {});
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.target === 'offscreen') return false;
@@ -36,15 +55,30 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (running) {
       sendResponse({ ok: false, error: 'busy' });
     } else {
-      startJob(msg.tabId);
+      startJob(msg.tabId, { since: msg.since });
       sendResponse({ ok: true });
     }
+  } else if (msg.type === 'stop') {
+    if (running && job?.kind === 'subreddit' && !stopRequested) {
+      stopRequested = true;
+      update({ stopping: true });
+      step('Stopping after the post being saved now…');
+    }
+    sendResponse({ ok: true });
   }
   return false;
 });
 
+// The shortcut can't ask how far back to go, so on a subreddit it opens the popup instead.
 chrome.commands.onCommand.addListener((command, tab) => {
-  if (command === 'snapshot' && tab && tab.id != null) startJob(tab.id);
+  if (command !== 'snapshot' || !tab || tab.id == null) return;
+  if (S.parseSubredditUrl(tab.url || '')) {
+    Promise.resolve(chrome.action.openPopup?.()).catch(() => {
+      setBadge('?', '#5f6368', 15_000);
+    });
+    return;
+  }
+  startJob(tab.id);
 });
 
 // ---------------------------------------------------------------- job state (the popup shows this)
@@ -66,9 +100,21 @@ function setBadge(text, color, clearAfterMs) {
   if (clearAfterMs) badgeTimer = setTimeout(() => chrome.action.setBadgeText({ text: '' }).catch(() => {}), clearAfterMs);
 }
 
-async function startJob(tabId) {
+// While a job runs, keep the computer and its screen awake, so a long subreddit run isn't cut off
+// by sleep.
+function keepAwake() {
+  try { chrome.power.requestKeepAwake('display'); } catch { /* not available: the job still runs */ }
+}
+
+function allowSleep() {
+  try { chrome.power.releaseKeepAwake(); } catch { /* nothing to release */ }
+}
+
+async function startJob(tabId, opts = {}) {
   if (running) return;
   running = true;
+  stopRequested = false;
+  keepAwake();
   // Chrome stops idle workers after ~30 s; a cheap call every 20 s keeps a long thread going.
   const keepAlive = setInterval(() => { chrome.runtime.getPlatformInfo().catch(() => {}); }, 20_000);
   job = null;
@@ -86,9 +132,11 @@ async function startJob(tabId) {
 
     const rid = R.parseRedditUrl(tab.url);
     const who = rid ? null : P.parseProfileUrl(tab.url);
+    const sr = rid || who ? null : S.parseSubredditUrl(tab.url);
     let out;
     if (rid) out = await snapshotReddit(tab, rid);
     else if (who) out = await snapshotProfile(tab, who);
+    else if (sr) out = await snapshotSubreddit(tab, sr, opts.since);
     else if (/\.pdf$/i.test(new URL(tab.url).pathname)) out = await snapshotPdf(tab);
     else out = await snapshotPage(tab);
 
@@ -105,6 +153,9 @@ async function startJob(tabId) {
   } finally {
     if (hidDownloadBubble) await chrome.downloads.setUiOptions({ enabled: true }).catch(() => {});
     clearInterval(keepAlive);
+    allowSleep();
+    quietDownloads = false;
+    stopRequested = false;
     running = false;
     chrome.offscreen.closeDocument().catch(() => {});
   }
@@ -137,11 +188,14 @@ function pictureSummary(list) {
 // ---------------------------------------------------------------- Reddit
 
 async function snapshotReddit(tab, rid) {
-  const jsonUrl = `${rid.origin}/comments/${rid.postId}/.json?raw_json=1&limit=500`;
   await step('Reading the Reddit post…');
-  let first;
+  let got;
   try {
-    first = await redditJson(tab.id, jsonUrl);
+    got = await readThread(tab.id, rid.origin, rid.postId, {
+      keepRaw: true,
+      onFirst: (t) => step(`Got the post and ${t.index.size} comments.`),
+      onMore: (t) => step(`Loading more comments: ${t.index.size} so far (extra request ${t.requests})…`),
+    });
   } catch (e) {
     await step(`Reddit's data view didn't work (${e.message}). Saving what's on screen instead.`);
     const dom = await runInTab(tab.id, scrapeRedditDom).catch(() => null);
@@ -149,12 +203,21 @@ async function snapshotReddit(tab, rid) {
     await step("Couldn't find the post on the page either. Saving it as an ordinary page.");
     return snapshotPage(tab);
   }
+  const raw = { source: cleanUrl(tab.url), fetched: got.fetched };
+  return finishReddit(tab, rid, got.t, { mode: 'json', raw, stopped: got.stopped });
+}
 
+// Read one thread: the post and its comments, then the "load more" pieces, up to LIMITS.moreRequests
+// extra requests. `base` is the site part of the address ('' = whichever Reddit the tab is on).
+async function readThread(tabId, base, postId, o = {}) {
+  const firstUrl = `${base}/comments/${postId}/.json?raw_json=1&limit=500`;
+  const first = await redditJson(tabId, firstUrl);
   const t = R.newThread(first);
-  const raw = { source: cleanUrl(tab.url), fetched: [{ url: jsonUrl, data: first }] };
+  const fetched = o.keepRaw ? [{ url: firstUrl, data: first }] : null;
+  const say = o.say || step;
   let failures = 0;
   let stopped = false;
-  await step(`Got the post and ${t.index.size} comments.`);
+  if (o.onFirst) await o.onFirst(t);
   for (;;) {
     if (!t.pending.length) break;
     if (t.requests >= LIMITS.moreRequests) { stopped = true; break; }
@@ -162,27 +225,27 @@ async function snapshotReddit(tab, rid) {
     if (!req) break;
     await sleep(LIMITS.requestGapMs);
     t.requests++;
-    await step(`Loading more comments: ${t.index.size} so far (extra request ${t.requests})…`);
+    if (o.onMore) await o.onMore(t);
     const url = req.kind === 'continue'
-      ? `${rid.origin}/comments/${rid.postId}/_/${req.parent.slice(3)}/.json?raw_json=1&limit=500`
-      : `${rid.origin}/api/morechildren.json?api_type=json&link_id=t3_${rid.postId}&children=${req.ids.join(',')}&raw_json=1&limit_children=false`;
+      ? `${base}/comments/${postId}/_/${req.parent.slice(3)}/.json?raw_json=1&limit=500`
+      : `${base}/api/morechildren.json?api_type=json&link_id=t3_${postId}&children=${req.ids.join(',')}&raw_json=1&limit_children=false`;
     try {
-      const data = await redditJson(tab.id, url);
-      raw.fetched.push({ url, data });
+      const data = await redditJson(tabId, url);
+      if (fetched) fetched.push({ url, data });
       if (req.kind === 'continue') R.ingestContinue(t, data);
       else R.ingestMoreChildren(t, data);
     } catch (e) {
       failures++;
       t.failed.push({ ...req, error: e.message });
-      await step(`A "load more" request failed (${e.message}).`);
+      await say(`A "load more" request failed (${e.message}).`);
       if (failures >= 3) {
         stopped = true;
-        await step('Reddit stopped answering "load more" requests. Keeping what we have.');
+        await say('Reddit stopped answering "load more" requests. Keeping what we have.');
         break;
       }
     }
   }
-  return finishReddit(tab, rid, t, { mode: 'json', raw, stopped });
+  return { t, fetched, stopped };
 }
 
 async function finishReddit(tab, rid, t, opts) {
@@ -207,6 +270,251 @@ async function finishReddit(tab, rid, t, opts) {
   const pics = [...postMedia, ...commentMedia];
   return saveSnapshot(folder, md, pics,
     `${fmtInt(t.index.size)} comments, ${pictureSummary(pics)}${opts.mode === 'dom' ? ', read from screen' : ''}`);
+}
+
+// ---------------------------------------------------------------- subreddit
+
+// Every post in a subreddit back to a chosen date. First list the posts (Reddit's newest-posts list,
+// plus its top-post lists if the newest list runs out before the date), then save each post with
+// its comments and pictures, then write index.md, the file to hand over.
+async function snapshotSubreddit(tab, sr, sinceDate) {
+  const since = S.sinceFromDate(sinceDate);
+  if (since == null) throw new Error('For a subreddit, click the RedAnt icon and choose how far back to go.');
+  const run = S.newRun(sr, since, sinceDate);
+  await update({ kind: 'subreddit', title: `r/${sr.name} back to ${sinceDate}` });
+  chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
+  try {
+    await step(`Reading r/${sr.name}…`);
+    run.newEnd = await listNewest(tab, run);
+    if (run.newEnd === 'end') run.newEnd = run.listed >= 950 ? 'cap' : 'all';
+    if (run.newEnd === 'cap') {
+      run.topLists = S.topListsFor(run.newOldest, since, Date.now() / 1000);
+      const walk = run.mode === 'page' ? walkPages : walkList;
+      for (const t of run.topLists) {
+        await step(`Reddit's newest-posts list ran out at ${fmtInt(run.listed)} posts. Checking its top posts of ${S.topName(t)}…`);
+        if ((await walk(tab, run, { sort: 'top', t }, `top-${t}`)) === 'stopped') break;
+      }
+    }
+    S.numberPosts(run);
+    quietDownloads = true;
+    const folder = makeFolder(['reddit', `r-${sr.name}`, `since-${sinceDate}`]);
+    const book = newPictureBook(); // shared, so a picture posted in several threads is saved once
+    const totals = { lines: 0, words: 0, chars: 0 };
+    await savePosts(tab, run, folder, book, totals);
+
+    await step('Writing index.md…');
+    const pictureFiles = new Set([...book.byUrl.values()].map((r) => r.file)).size;
+    const md = S.renderIndex(run, {
+      version: VERSION, capturedAt: utcStamp(), sourceUrl: `https://www.reddit.com/r/${sr.name}/`, pictureFiles, totals,
+    });
+    const { md: text, stats } = fillSizeLine(md);
+    const item = await saveText(`${folder}/index.md`, text, 'text/markdown', true);
+    const saved = run.posts.filter((p) => p.result?.ok);
+    const comments = saved.reduce((sum, p) => sum + p.result.comments, 0);
+    const missing = run.posts.length - saved.length;
+    return {
+      path: item.filename, downloadId: item.id, stats,
+      summary: `r/${sr.name}: ${fmtInt(saved.length)} posts, ${fmtInt(comments)} comments, ${fmtInt(pictureFiles)} pictures` +
+        (missing ? `, ${fmtInt(missing)} not saved` : ''),
+    };
+  } finally {
+    chrome.tabs.update(tab.id, { autoDiscardable: true }).catch(() => {});
+  }
+}
+
+// The newest posts come from the subreddit's own pages, the way they load as you scroll. Reddit's
+// network security refuses the post list as data (seen 2026-12), so that is only a backup for when
+// the page can't be read.
+async function listNewest(tab, run) {
+  try {
+    return await walkPages(tab, run, { sort: 'new' }, 'new');
+  } catch (e) {
+    if (!e.pageFailure) throw e;
+    await step(`Couldn't read the subreddit's page (${e.message}). Asking Reddit for the post list as data instead…`);
+    run.mode = 'data';
+    try {
+      return await walkList(tab, run, { sort: 'new' }, 'new');
+    } catch (e2) {
+      if (e2.reason) throw new Error(subredditRefusal(run.sr, e2));
+      throw new Error(`${subredditRefusal(run.sr, e2)} Before that, its page couldn't be read either (${e.message}).`);
+    }
+  }
+}
+
+// Walk one of Reddit's post lists, 100 at a time. Returns 'date' (reached the chosen date),
+// 'end' (the list ran out), 'stopped' (Stop button) or 'error' (Reddit stopped answering).
+async function walkList(tab, run, list, via) {
+  let after = null;
+  for (let page = 0; page < LIMITS.listPages; page++) {
+    if (stopRequested) return 'stopped';
+    await sleep(LIMITS.requestGapMs);
+    let data;
+    try {
+      data = await redditJson(tab.id, S.listPath(run.sr, list, after));
+    } catch (e) {
+      if (page === 0 && via === 'new') throw e;
+      run.listErrors.push(`${via}: ${e.message}`);
+      return 'error';
+    }
+    const r = S.ingestListing(run, data, via);
+    if (via === 'new') {
+      run.listed += r.count;
+      if (r.oldest != null) run.newOldest = run.newOldest == null ? r.oldest : Math.min(run.newOldest, r.oldest);
+    }
+    await step(`Finding posts from ${run.sinceLabel} on: ${fmtInt(run.posts.length)} so far…`);
+    if (via === 'new' && r.oldest != null && r.oldest < run.since) return 'date';
+    if (!r.after || !r.count) return 'end';
+    after = r.after;
+  }
+  return 'end';
+}
+
+// Walk the subreddit's own page: each piece holds about 25 posts and the address of the next
+// piece, the way the page loads more as you scroll. If the very first piece of the newest posts
+// can't be read, the error is marked pageFailure so listNewest() can try the data list instead.
+async function walkPages(tab, run, list, via) {
+  let url = S.feedStart(run.sr, list);
+  let empty = 0;
+  const first = via === 'new';
+  const failed = (page, message) => {
+    if (page === 0 && first) {
+      const err = new Error(message);
+      err.pageFailure = true;
+      throw err;
+    }
+    run.listErrors.push(`${via}: ${message}`);
+    return 'error';
+  };
+  for (let page = 0; page < LIMITS.feedPages; page++) {
+    if (stopRequested) return 'stopped';
+    await sleep(LIMITS.requestGapMs);
+    let feed;
+    try {
+      feed = await redditFeed(tab.id, url);
+    } catch (e) {
+      return failed(page, e.message);
+    }
+    if (page === 0) {
+      if (first && feed.about && !run.about) run.about = S.aboutFromPage(feed.about, run.sr.name);
+      await step(`Reddit's page had ${feed.posts.length} posts and ${feed.next ? 'a' : 'no'} "load more" piece` +
+        (feed.next ? '.' : ` (pieces seen: ${feed.pieces.join(' | ') || 'none'}).`));
+      if (!feed.posts.length && !feed.next) return failed(page, 'it showed no posts and no "load more" piece');
+    }
+    const listing = S.feedToListing(feed.posts);
+    if (feed.posts.length && !listing.data.children.some((c) => c.data.created_utc)) {
+      return failed(page, `it had ${plural(feed.posts.length, 'post')} but RedAnt couldn't read when they were posted`);
+    }
+    const r = S.ingestListing(run, listing, via, { oldestIsLast: true });
+    if (via === 'new') {
+      run.listed += r.count;
+      if (r.oldest != null) run.newOldest = run.newOldest == null ? r.oldest : Math.min(run.newOldest, r.oldest);
+    }
+    await step(`Finding posts from ${run.sinceLabel} on: ${fmtInt(run.posts.length)} so far…`);
+    if (via === 'new' && r.oldest != null && r.oldest < run.since) return 'date';
+    if (!feed.next) return 'end';
+    empty = r.count ? 0 : empty + 1;
+    if (empty >= 3) return 'end';
+    url = feed.next;
+  }
+  return 'end';
+}
+
+// Only name a cause when Reddit itself gave one.
+const plural = (n, word) => `${fmtInt(n)} ${word}${n === 1 ? '' : 's'}`;
+
+function subredditRefusal(sr, e) {
+  if (e.reason === 'private') return `Reddit says r/${sr.name} is private, so its posts can't be listed.`;
+  if (e.reason === 'quarantined') {
+    return `Reddit says r/${sr.name} is quarantined. Open it in this tab, agree to view it, then try again.`;
+  }
+  if (e.reason === 'banned') return `Reddit says r/${sr.name} is banned.`;
+  return `Reddit refused to list r/${sr.name}'s posts (${e.message}).`;
+}
+
+async function savePosts(tab, run, folder, book, totals) {
+  const n = run.posts.length;
+  const started = Date.now();
+  let done = 0;
+  let failuresInRow = 0;
+  for (const p of run.posts) {
+    if (stopRequested) {
+      run.stopNote = `You stopped RedAnt after ${fmtInt(done)} of ${fmtInt(n)} posts. The rest are listed below as NOT SAVED.`;
+      return;
+    }
+    const tabState = await waitForRedditTab(tab.id);
+    if (tabState !== 'ok') {
+      run.stopNote = `${tabState === 'closed' ? 'The Reddit tab was closed' : 'The tab left Reddit for more than 10 minutes'} ` +
+        `after ${fmtInt(done)} of ${fmtInt(n)} posts, so RedAnt stopped there. The rest are listed below as NOT SAVED.`;
+      return;
+    }
+    const left = done ? S.fmtDuration(((Date.now() - started) / done) * (n - done) / 1000) : '';
+    const label = `Post ${fmtInt(p.num)} of ${fmtInt(n)}${left ? ` (${left} left)` : ''}`;
+    await step(`${label}: reading…`);
+    await sleep(LIMITS.requestGapMs);
+    try {
+      p.result = await savePost(tab, run, p, folder, book, totals, label);
+      failuresInRow = 0;
+    } catch (e) {
+      p.result = { ok: false, error: e.message };
+      failuresInRow++;
+      await step(`${label}: couldn't be saved (${e.message}).`);
+      if (e.tabGone || failuresInRow >= LIMITS.postFailures) {
+        run.stopNote = e.tabGone
+          ? `The Reddit tab was closed after ${fmtInt(done)} of ${fmtInt(n)} posts, so RedAnt stopped there. The rest are listed below as NOT SAVED.`
+          : `Reddit stopped answering (${fmtInt(failuresInRow)} posts in a row failed, the last with "${e.message}"), so RedAnt ` +
+            'stopped there. The rest are listed below as NOT SAVED.';
+        return;
+      }
+    }
+    done++;
+  }
+}
+
+async function savePost(tab, run, p, folder, book, totals, label) {
+  const say = (text) => step(`${label}: ${text}`);
+  const got = await readThread(tab.id, '', p.d.id, { say, onMore: (t) => say(`loading more comments (${fmtInt(t.index.size)} so far)…`) });
+  const t = got.t;
+  R.numberTree(t);
+  const postMedia = R.collectPostMedia(t.post, LIMITS.pictureCandidates);
+  const commentMedia = R.collectCommentMedia(t, LIMITS.pictureCandidates);
+  const num = pad(p.num, run.width);
+  await savePictureList(postMedia, folder, `${num}_post`, LIMITS.postPictures, book, { link: '../', label: `${label}: ` });
+  await savePictureList(commentMedia, folder, `${num}_comment`, LIMITS.commentPictures, book, { link: '../', label: `${label}: ` });
+  const md = R.renderThread(t, {
+    version: VERSION, capturedAt: utcStamp(), mode: 'json', stopped: got.stopped, maxRequests: LIMITS.moreRequests,
+    sourceUrl: t.post.permalink ? `https://www.reddit.com${t.post.permalink}` : `https://www.reddit.com/comments/${p.d.id}/`,
+    postMedia, commentMedia, imagesNote: 'Picture files are in the images folder one level up from this file.',
+    partOf: `post [${p.num}] of ${fmtInt(run.posts.length)} in a snapshot of r/${run.sr.name}; the list of posts is ../index.md`,
+  });
+  const pics = [...postMedia, ...commentMedia];
+  const files = pictureCounts(pics).files;
+  const { md: text, stats } = fillSizeLine(md, files ? ` · plus ${fmtInt(files)} picture file${files === 1 ? '' : 's'} in ../images/` : '');
+  await saveText(`${folder}/${p.file}`, text, 'text/markdown');
+  totals.lines += stats.lines;
+  totals.words += stats.words;
+  totals.chars += stats.chars;
+  const lo = R.leftover(t);
+  return { ok: true, comments: t.index.size, pictures: files, partial: got.stopped || lo.ids > 0 || lo.threads > 0 };
+}
+
+// A subreddit run asks Reddit from inside the tab it started in. If that tab has left Reddit,
+// wait (up to LIMITS.tabWaitMs) for it to come back. Returns 'ok', 'closed' or 'away'.
+async function waitForRedditTab(tabId) {
+  const onReddit = (u) => { try { return /(^|\.)reddit\.com$/i.test(new URL(u).hostname); } catch { return false; } };
+  const until = Date.now() + LIMITS.tabWaitMs;
+  let told = false;
+  for (;;) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t) return 'closed';
+    if (onReddit(t.url)) return 'ok';
+    if (stopRequested) return 'ok'; // let the caller see the stop
+    if (Date.now() > until) return 'away';
+    if (!told && !onReddit(t.url)) {
+      told = true;
+      await step('Waiting for the tab RedAnt started in to go back to Reddit…');
+    }
+    await sleep(2000);
+  }
 }
 
 // ---------------------------------------------------------------- Reddit profile
@@ -264,14 +572,30 @@ async function snapshotProfile(tab, who) {
     `u/${who.name}: ${fmtInt(posts)} posts, ${fmtInt(pr.items.length - posts)} comments, ${pictureSummary(media)}`);
 }
 
-async function redditJson(tabId, url) {
+const redditJson = (tabId, url) => withRedditRetries(() => tabFetchJson(tabId, url));
+const redditFeed = (tabId, url) => withRedditRetries(() => tabFetchFeed(tabId, url));
+
+async function withRedditRetries(ask) {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await tabFetchJson(tabId, url);
+      const r = await ask();
+      // Reddit says how many requests are left in its current window; if they're about used up,
+      // wait for the window to reset instead of getting refused.
+      if (r.remaining != null && r.remaining < 2 && r.reset > 0) {
+        const wait = Math.min(r.reset, 600) + 1;
+        await step(`Pausing ${wait} seconds: Reddit's request allowance resets then.`);
+        await sleep(wait * 1000);
+      }
+      return r.data;
     } catch (e) {
-      if (e.status === 429 && attempt < 3) {
-        await step('Reddit asked us to slow down. Waiting a few seconds…');
-        await sleep(6000 * attempt);
+      if (e.status === 429 && attempt < 5) {
+        const wait = e.reset > 0 ? Math.min(e.reset, 600) + 1 : [6, 15, 30, 60][attempt - 1];
+        await step(`Reddit asked us to slow down. Waiting ${wait} seconds…`);
+        await sleep(wait * 1000);
+        continue;
+      }
+      if (e.transient && attempt < 3) {
+        await sleep(3000 * attempt);
         continue;
       }
       throw e;
@@ -281,25 +605,77 @@ async function redditJson(tabId, url) {
 
 // The request is made from inside the Reddit tab, so it goes out exactly like your own browsing does.
 async function tabFetchJson(tabId, url) {
-  const r = await runInTab(tabId, async (u) => {
-    try {
-      const res = await fetch(u, { credentials: 'include', headers: { Accept: 'application/json' } });
-      return { status: res.status, text: await res.text() };
-    } catch (e) {
-      return { status: 0, error: String(e) };
-    }
-  }, [url]);
-  if (!r) throw new Error('no answer from the tab');
-  if (r.status !== 200) {
-    const err = new Error(r.status ? `HTTP ${r.status}` : (r.error || 'network error'));
-    err.status = r.status;
-    throw err;
-  }
+  let r;
   try {
-    return JSON.parse(r.text);
+    r = await runInTab(tabId, async (u) => {
+      try {
+        const res = await fetch(u, { credentials: 'include', headers: { Accept: 'application/json' } });
+        return {
+          status: res.status, text: await res.text(),
+          remaining: res.headers.get('x-ratelimit-remaining'), reset: res.headers.get('x-ratelimit-reset'),
+        };
+      } catch (e) {
+        return { status: 0, error: String(e) };
+      }
+    }, [url]);
+  } catch (e) {
+    throw tabError(e);
+  }
+  if (!r) throw tabError(null);
+  if (r.status !== 200) throw httpError(r);
+  let data;
+  try {
+    data = JSON.parse(r.text);
   } catch {
     throw new Error('got a web page instead of data (blocked, or a login wall)');
   }
+  return { data, remaining: num(r.remaining), reset: num(r.reset) };
+}
+
+// The subreddit's own page (or its next piece), read in the tab: { posts, next, pieces }.
+async function tabFetchFeed(tabId, url) {
+  let r;
+  try {
+    r = await runInTab(tabId, readRedditFeed, [url]);
+  } catch (e) {
+    throw tabError(e);
+  }
+  if (!r) throw tabError(null);
+  if (r.status !== 200) throw httpError(r);
+  return { data: r, remaining: num(r.remaining), reset: num(r.reset) };
+}
+
+const num = (x) => (x == null || x === '' || !isFinite(Number(x)) ? null : Number(x));
+
+function tabError(e) {
+  const err = new Error(e ? `couldn't use the tab (${e.message})` : 'no answer from the tab');
+  err.tabGone = !!e && /no tab with id/i.test(String(e.message));
+  err.transient = !err.tabGone;
+  return err;
+}
+
+// For a refusal, keep what Reddit said: its reason ("private", ...) or the title of the page it sent.
+function httpError(r) {
+  const said = [401, 403, 404].includes(r.status) ? refusalDetail(r.text) : null;
+  const err = new Error(r.status ? `HTTP ${r.status}${said?.text ? ` — Reddit said: "${said.text}"` : ''}` : (r.error || 'network error'));
+  err.status = r.status;
+  err.reason = said?.reason || '';
+  err.reset = num(r.reset);
+  err.transient = !r.status;
+  return err;
+}
+
+function refusalDetail(body) {
+  const s = String(body || '');
+  try {
+    const j = JSON.parse(s);
+    const text = [j.reason, j.message].filter((x) => typeof x === 'string' && x).join(': ');
+    return { reason: typeof j.reason === 'string' ? j.reason.toLowerCase() : '', text };
+  } catch { /* a web page, not data */ }
+  const title = s.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] || '';
+  const words = s.replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ');
+  const text = (title.trim() ? title : words).replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, ' ').trim();
+  return { reason: '', text: text.length > 160 ? `${text.slice(0, 157)}…` : text };
 }
 
 async function runInTab(tabId, func, args = []) {
@@ -352,11 +728,12 @@ async function snapshotPdf(tab) {
 // ---------------------------------------------------------------- saving files
 
 // Save a list of pictures, skipping repeats (see lib/pictures.js). `max` = new files allowed.
-async function savePictureList(list, folder, prefix, max, book) {
+// o.link: how the markdown file reaches the images folder ('' = it's next to it, '../' = one level up).
+async function savePictureList(list, folder, prefix, max, book, o = {}) {
   return savePictures(list, {
     folder, prefix, max, book,
-    fetchPic, writePic, discard: discardPic,
-    progress: (i, n) => step(`Saving pictures ${i}/${n}…`),
+    fetchPic, writePic: (f, rel) => writePic(f, rel, o.link || ''), discard: discardPic,
+    progress: (i, n) => step(`${o.label || ''}Saving pictures ${i}/${n}…`),
   });
 }
 
@@ -385,10 +762,10 @@ async function fetchPic(media) {
   return { ok: false, error: lastError };
 }
 
-async function writePic(f, relNoExt) {
+async function writePic(f, relNoExt, link = '') {
   try {
     const item = await downloadTo(f.direct ? f.from : f.blobUrl, `${relNoExt}.${f.ext}`);
-    return { ok: true, file: `images/${baseName(item.filename)}` };
+    return { ok: true, file: `${link}images/${baseName(item.filename)}` };
   } catch (e) {
     return { ok: false, error: e.message };
   } finally {
@@ -400,22 +777,25 @@ function discardPic(f) {
   if (f.blobUrl) offscreen({ type: 'revoke', blobUrl: f.blobUrl }).catch(() => {});
 }
 
-async function saveText(rel, text, mime) {
+async function saveText(rel, text, mime, keep) {
   const r = await offscreen({ type: 'blobFromText', text, mime });
   if (!r.ok) throw new Error(`couldn't prepare ${baseName(rel)}: ${r.error}`);
   try {
-    return await downloadTo(r.blobUrl, rel);
+    return await downloadTo(r.blobUrl, rel, keep);
   } finally {
     offscreen({ type: 'revoke', blobUrl: r.blobUrl }).catch(() => {});
   }
 }
 
-async function downloadTo(url, rel) {
+// keep = leave it in Chrome's download list. A subreddit run saves thousands of files, so it
+// takes them off the list (the files stay) and keeps only index.md there.
+async function downloadTo(url, rel, keep = !quietDownloads) {
   const id = await chrome.downloads.download({ url, filename: rel, conflictAction: 'uniquify', saveAs: false });
   const item = await waitDownload(id);
   if (!item || item.state !== 'complete') {
     throw new Error(`download ${item?.state || 'failed'}${item?.error ? ` (${item.error})` : ''}`);
   }
+  if (!keep) chrome.downloads.erase({ id }).catch(() => {});
   return item; // item.filename is the full path on disk
 }
 

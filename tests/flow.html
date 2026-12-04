@@ -1,0 +1,117 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>RedAnt flow tests</title></head>
+<body>
+<pre id="results">NOT RUN</pre>
+<hr>
+<pre id="sample"></pre>
+<script>
+  // Any error while loading lands here.
+  window.addEventListener('error', (e) => {
+    document.getElementById('results').textContent = `CRASH ${e.message} (${e.filename}:${e.lineno})\nSUMMARY pass=0 fail=1`;
+  });
+
+  // A pretend Chrome and a pretend Reddit, so the background worker can run whole snapshots with no
+  // network. Reddit answers come from __fx.routes (path -> reply, or a function returning one).
+  const fx = window.__fx = {
+    listeners: [], session: {}, blobs: new Map(), nextBlob: 1, nextDownload: 1, downloads: new Map(), powerAll: [],
+    reset() {
+      Object.assign(fx, {
+        routes: new Map(), fallback: null, files: new Map(), collisions: [], erased: [], requests: [],
+        uiOptions: [], tabUpdates: [], onDownload: null, power: [],
+        tab: { id: 7, url: 'https://www.reddit.com/r/ExampleSub/', title: 'r/ExampleSub', status: 'complete' },
+      });
+      fx.session = {};
+    },
+    reddit(url) {
+      const path = url.replace(/^https:\/\/(www|old)\.reddit\.com/, '');
+      fx.requests.push(path);
+      let r = fx.routes.get(path) || (fx.fallback && fx.fallback(path));
+      if (typeof r === 'function') r = r(path);
+      if (!r) return { status: 404, text: 'not found' };
+      return { status: r.status || 200, text: r.json !== undefined ? JSON.stringify(r.json) : (r.text || ''),
+        remaining: r.remaining ?? null, reset: r.reset ?? null };
+    },
+    offscreen(msg) {
+      switch (msg.type) {
+        case 'blobFromText': {
+          const id = `blob:text-${fx.nextBlob++}`;
+          fx.blobs.set(id, msg.text);
+          return { ok: true, blobUrl: id };
+        }
+        case 'blobFromUrl': {
+          if (/broken/.test(msg.url)) return { ok: false, kind: 'http', error: 'HTTP 404' };
+          const id = `blob:pic-${fx.nextBlob++}`;
+          fx.blobs.set(id, { picture: msg.url });
+          return { ok: true, blobUrl: id, ext: 'jpg', bytes: 100, hash: `hash:${msg.url.split('/').pop().split('.')[0]}` };
+        }
+        default:
+          return { ok: true };
+      }
+    },
+  };
+  fx.reset();
+  window.fetch = async (url) => {
+    const r = fx.reddit(String(url));
+    const headers = new Headers();
+    if (r.remaining != null) headers.set('x-ratelimit-remaining', String(r.remaining));
+    if (r.reset != null) headers.set('x-ratelimit-reset', String(r.reset));
+    return new Response(r.text, { status: r.status, headers });
+  };
+  const ok = (x) => Promise.resolve(x);
+  const listener = () => ({ addListener: () => {}, removeListener: () => {} });
+  window.chrome = {
+    runtime: {
+      onMessage: { addListener: (fn) => fx.listeners.push(fn) },
+      sendMessage: (msg) => ok(msg && msg.target === 'offscreen' ? fx.offscreen(msg) : undefined),
+      getPlatformInfo: () => ok({}),
+      getManifest: () => ({ version: '0.0.test' }),
+    },
+    commands: { onCommand: listener() },
+    offscreen: { hasDocument: () => ok(true), createDocument: () => ok(), closeDocument: () => ok() },
+    storage: {
+      session: {
+        get: (key) => ok({ [key]: fx.session[key] }),
+        set: (obj) => { Object.assign(fx.session, JSON.parse(JSON.stringify(obj))); return ok(); },
+      },
+      onChanged: listener(),
+    },
+    action: { setBadgeBackgroundColor: () => ok(), setBadgeText: () => ok(), openPopup: () => ok() },
+    power: {
+      requestKeepAwake: (level) => { fx.power.push(`keep ${level} awake`); fx.powerAll.push(`keep ${level} awake`); },
+      releaseKeepAwake: () => { fx.power.push('allow sleep'); fx.powerAll.push('allow sleep'); },
+    },
+    tabs: {
+      get: (id) => (id === fx.tab.id && !fx.tab.closed ? ok({ ...fx.tab }) : Promise.reject(new Error(`No tab with id: ${id}.`))),
+      update: (id, props) => { fx.tabUpdates.push(props); return ok({}); },
+    },
+    // Functions sent into the tab really run here, with fetch() answered by the pretend Reddit.
+    scripting: {
+      executeScript: async (o) => {
+        if (o.files) return [{}];
+        if (fx.tab.closed) throw new Error(`No tab with id: ${o.target.tabId}.`);
+        if (o.args && typeof o.args[0] === 'string') return [{ result: await o.func(...o.args) }];
+        return [{ result: null }];
+      },
+    },
+    downloads: {
+      setUiOptions: (o) => { fx.uiOptions.push(o.enabled); return ok(); },
+      download: ({ url, filename }) => {
+        if (fx.files.has(filename)) fx.collisions.push(filename);
+        fx.files.set(filename, fx.blobs.has(url) ? fx.blobs.get(url) : { direct: url });
+        const id = fx.nextDownload++;
+        fx.downloads.set(id, filename);
+        if (fx.onDownload) fx.onDownload(filename);
+        return ok(id);
+      },
+      search: ({ id }) => ok([{ id, state: 'complete', filename: 'C:\\DL\\' + fx.downloads.get(id).replace(/\//g, '\\') }]),
+      erase: ({ id }) => { fx.erased.push(fx.downloads.get(id)); return ok([id]); },
+      onChanged: listener(),
+      cancel: () => ok(),
+      show: () => {},
+    },
+  };
+</script>
+<script type="module" src="flow.js"></script>
+</body>
+</html>

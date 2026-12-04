@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0
+
+- Whole subreddits: click RedAnt on `reddit.com/r/NAME`, pick a date, and it saves every post from
+  that date on, each with all its comments and pictures, plus `index.md`, a list of the posts to
+  start from. Reddit only lists a subreddit's newest ~1,000 posts; when those don't reach the date,
+  RedAnt adds older posts from Reddit's top-post lists and `index.md` says exactly what may be missing.
+  The list of posts is read from the subreddit's own pages, the way they load as you scroll.
+- A Stop button for subreddit runs keeps everything saved so far.
+- While RedAnt works, it keeps the computer and its screen from going to sleep (new permission: power).
+- Waits when Reddit asks it to slow down, and paces itself by the request allowance Reddit reports.
+- If Chrome stops RedAnt partway (a browser or extension restart), the popup now says so instead of
+  showing the job as still running.
+
 ## 0.2.1
 
 - A picture that appears more than once (the same address, or the same image under a new address,

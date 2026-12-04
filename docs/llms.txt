@@ -1,6 +1,6 @@
 # RedAnt
 
-> RedAnt is a free Chrome extension: one click saves a Reddit thread (every comment it can load), a Reddit profile or any web page, with its pictures, as a clean Markdown file to give to ChatGPT or any AI chat. Everything stays on your computer.
+> RedAnt is a free Chrome extension: one click saves a Reddit thread (every comment it can load), a Reddit profile, a whole subreddit back to a date you pick, or any web page, with its pictures, as clean Markdown to give to ChatGPT or any AI chat. Everything stays on your computer.
 
 - Download: https://github.com/gordoaf/RedAnt/releases/latest
 - Source and full guide: https://github.com/gordoaf/RedAnt
@@ -11,6 +11,7 @@
 
 - A Reddit thread: the post and every comment it can load, threaded, with authors, scores and pictures
 - A Reddit profile: account age and karma, then posts and comments, newest first
+- A whole subreddit: every post back to a date you pick, each with all its comments and pictures
 - Any other page: the main text as clean Markdown, the way reader view shows it, with pictures
 - Copies the file's path, ready to paste into an AI that can read files
 - No server, no analytics: everything stays on your computer
@@ -28,6 +29,10 @@ Many AI tools can't open Reddit. Save the thread with RedAnt, then drag snapshot
 ### Can it export a Reddit user's posts and comments?
 
 Yes. Open reddit.com/user/NAME and click RedAnt. You get the account's age and karma, then its posts and comments, newest first, up to Reddit's limit of about 1,000.
+
+### Can it download every post and comment in a subreddit?
+
+Yes, back to a date you pick. Open reddit.com/r/NAME, click RedAnt, choose the date and click Start. Each post is saved with all its comments and pictures, and index.md lists them all. Reddit only lists a subreddit's newest ~1,000 posts, so on a very busy subreddit some older, less upvoted posts can be missing; index.md says so when that happens.
 
 ### Does it work on other websites?
 

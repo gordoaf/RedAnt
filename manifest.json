@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "RedAnt",
-  "version": "0.2.1",
-  "description": "One click saves a Reddit thread, a Reddit profile or any web page, with pictures, to a folder and copies the file path for your AI.",
+  "version": "0.3.0",
+  "description": "One click saves a Reddit thread, profile or whole subreddit, or any web page, with pictures, to a folder for your AI.",
   "minimum_chrome_version": "116",
-  "permissions": ["scripting", "downloads", "downloads.ui", "offscreen", "clipboardWrite", "storage"],
+  "permissions": ["scripting", "downloads", "downloads.ui", "offscreen", "clipboardWrite", "storage", "power"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {

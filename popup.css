@@ -23,6 +23,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0;
   width: 380px;
@@ -84,3 +85,25 @@ pre {
   color: var(--muted);
   white-space: pre-wrap;
 }
+.sub { display: grid; gap: 8px; }
+.sub p { margin: 0; }
+.field { display: flex; align-items: center; gap: 8px; }
+.field input {
+  font: inherit;
+  color: var(--fg);
+  background: var(--box);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 6px;
+  color-scheme: light dark;
+}
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+button.chip {
+  background: transparent;
+  color: var(--fg);
+  border-color: var(--line);
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.hint { color: var(--muted); font-size: 12px; }
+button:disabled { opacity: .6; cursor: default; filter: none; }

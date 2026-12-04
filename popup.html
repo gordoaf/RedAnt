@@ -14,6 +14,21 @@
 <main>
   <div id="title" class="title"></div>
   <div id="step" class="step">Starting…</div>
+  <section id="sub" class="sub" hidden>
+    <p>Save every post in <b id="subname"></b>, each with all its comments and pictures.</p>
+    <label class="field">Go back to <input type="date" id="since" required></label>
+    <div class="chips">
+      <button type="button" class="chip" data-days="1">1 day</button>
+      <button type="button" class="chip" data-days="7">1 week</button>
+      <button type="button" class="chip" data-days="30">1 month</button>
+      <button type="button" class="chip" data-days="365">1 year</button>
+    </div>
+    <p class="hint">Reddit only lists a subreddit's newest ~1,000 posts, so on a busy subreddit RedAnt may not
+      reach your date. The saved list says exactly how far it got. A big run can take an hour or more: keep this
+      tab open on Reddit until it finishes (other tabs are fine).</p>
+    <div id="subError" class="error" hidden></div>
+    <button id="go" type="button" class="wide">Start</button>
+  </section>
   <section id="result" hidden>
     <div class="label">Saved to</div>
     <div id="path" class="path"></div>
@@ -24,6 +39,7 @@
     </div>
   </section>
   <div id="error" class="error" hidden></div>
+  <button id="stop" type="button" class="secondary wide" hidden>Stop (keeps what's saved so far)</button>
   <button id="again" type="button" class="secondary wide" hidden>Snapshot this page again</button>
   <details>
     <summary>Details</summary>
