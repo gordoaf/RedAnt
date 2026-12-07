@@ -81,8 +81,8 @@ function exampleSub(sinceText) {
   fx.routes.set(`${DATA_LIST}&after=t3_p3`, listing([post('p4', nowS - 86400), post('p5', since - 3600)], 't3_p5'));
   fx.routes.set(threadPath('p1'), thread(post('p1', nowS - 3600, { is_self: false, url: 'https://i.redd.it/shared1.jpg', post_hint: 'image' }),
     [cm('c1', 't3_p1', 'First!'), moreKids('t3_p1', ['m1'])]));
-  fx.routes.set('/api/morechildren.json?api_type=json&link_id=t3_p1&children=m1&raw_json=1&limit_children=false',
-    { json: { json: { errors: [], data: { things: [cm('m1', 't3_p1', 'Late to this https://i.redd.it/cpic.png')] } } } });
+  fx.routes.set('/comments/p1/_/m1/.json?raw_json=1&limit=500',
+    thread(post('p1', nowS - 3600), [cm('m1', 't3_p1', 'Late to this https://i.redd.it/cpic.png')]));
   fx.routes.set(threadPath('p2'), { status: 500, text: 'oops' });
   fx.routes.set(threadPath('p3'), thread(post('p3', nowS - 10800, { is_self: false, url: 'https://i.redd.it/shared1.jpg', post_hint: 'image' })));
   let p4calls = 0;
@@ -143,6 +143,29 @@ try {
   check('sub: progress shows post count and time left', job.log.some((l) => /Post 2 of 4 \((under a minute|about \d+ min) left\): reading/.test(l)), job.log.join(NL));
   check('sub: details say what the page held', job.log.some((l) => l.includes('Reddit\'s page had 4 posts and a "load more" piece.')), job.log.join(NL));
   check('sub: no junk values', !/undefined|NaN|\[object /.test(idx + p1));
+  check("sub: never used Reddit's own load-more request", !fx.requests.some((r) => /morechildren|\/api\//.test(r)), fx.requests.join(NL));
+
+  // ---- 1b. Reddit refuses a request for more comments: the run stops asking, and says so
+  fx.reset();
+  exampleSub(since1);
+  fx.routes.set('/comments/p1/_/m1/.json?raw_json=1&limit=500', { status: 403, text: blockPage });
+  fx.routes.set(threadPath('p4'), thread(post('p4', nowS - 86400), [cm('d1', 't3_p4', 'ok'), moreKids('t3_p4', ['m4'])]));
+  fx.routes.set('/comments/p4/_/m4/.json?raw_json=1&limit=500', thread(post('p4', nowS - 86400), [cm('m4', 't3_p4', 'late')]));
+  start({ since: since1 });
+  job = await finished();
+  const ridx = textOf('/index.md');
+  const rp1 = textOf('001_Post-p1.md');
+  const rp4 = textOf('004_Post-p4.md');
+  check('refused: asked once, never again in the run', fx.requests.filter((r) => /\/_\//.test(r)).join() === '/comments/p1/_/m1/.json?raw_json=1&limit=500',
+    fx.requests.join(NL));
+  check('refused: every post still saved', job.status === 'done' && !!rp1 && !!rp4 && ridx.includes('- **Saved:** 3 posts'), ridx.slice(0, 1500));
+  check('refused: index says from which post', ridx.includes('- **Comments cut short:** Reddit refused RedAnt\'s requests for more comments at post [1] ' +
+    '(HTTP 403 — Reddit said: "You\'ve been blocked by network security."), so RedAnt stopped asking.'), ridx.match(/Comments cut short.*/)?.[0] || ridx.slice(0, 1500));
+  check('refused: post lines say not all loaded', ridx.includes('1 comment saved (not all could be loaded) · 1 picture → posts/001_Post-p1.md') &&
+    ridx.includes('1 comment saved (not all could be loaded) → posts/004_Post-p4.md'), ridx);
+  check('refused: post files say why', rp1.includes('about 1 comment behind "load more" links (plus any replies to them). Reddit refused') &&
+    rp4.includes('Reddit refused RedAnt\'s requests for more comments (HTTP 403'), rp1.match(/Some replies.*/)?.[0] + ' || ' + rp4.match(/Some replies.*/)?.[0]);
+  check('refused: details say it once', job.log.filter((l) => /won't ask for more comments again/.test(l)).length === 1, job.log.join(NL));
 
   // ---- 2. the Stop button: keeps what's saved, lists the rest
   fx.reset();

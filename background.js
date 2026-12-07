@@ -14,7 +14,8 @@ import { renderPage } from './lib/page.js';
 import { extractPage, scrapeRedditDom, readRedditFeed } from './lib/inject.js';
 
 const LIMITS = {
-  moreRequests: 40,      // extra "load more comments" requests per thread (each brings up to 100 comments)
+  moreRequests: 150,     // extra requests per thread for comments hidden behind "load more" (each: one comment's
+                         // replies, or the whole thread in another order)
   requestGapMs: 1200,    // pause between Reddit requests, to stay polite to Reddit
   // picture limits count NEW files; repeats of an already-saved picture are free
   postPictures: 40,
@@ -204,48 +205,67 @@ async function snapshotReddit(tab, rid) {
     return snapshotPage(tab);
   }
   const raw = { source: cleanUrl(tab.url), fetched: got.fetched };
-  return finishReddit(tab, rid, got.t, { mode: 'json', raw, stopped: got.stopped });
+  return finishReddit(tab, rid, got.t, { mode: 'json', raw, stopped: got.stopped, refusal: got.refusal });
 }
 
-// Read one thread: the post and its comments, then the "load more" pieces, up to LIMITS.moreRequests
-// extra requests. `base` is the site part of the address ('' = whichever Reddit the tab is on).
+// Read one thread: the post and its comments, then the comments hidden behind "load more" links,
+// up to LIMITS.moreRequests extra requests. Hidden comments are asked for the same way as the thread
+// itself (a comment's own page, or the thread in another order). Reddit's own "load more" request
+// (/api/morechildren) is not used: since 2026-12 Reddit refuses it. `base` is the site part of the
+// address ('' = whichever Reddit the tab is on). o.refused, shared by all threads in one run, remembers
+// a refusal so a run asks no more after Reddit has said no once.
+// Returns { t, fetched, stopped: false | 'cap' | 'failed' | 'refused', refusal }.
 async function readThread(tabId, base, postId, o = {}) {
-  const firstUrl = `${base}/comments/${postId}/.json?raw_json=1&limit=500`;
+  const firstUrl = R.threadUrl(base, postId);
   const first = await redditJson(tabId, firstUrl);
   const t = R.newThread(first);
   const fetched = o.keepRaw ? [{ url: firstUrl, data: first }] : null;
   const say = o.say || step;
+  const refused = o.refused || {};
   let failures = 0;
   let stopped = false;
   if (o.onFirst) await o.onFirst(t);
   for (;;) {
     if (!t.pending.length) break;
-    if (t.requests >= LIMITS.moreRequests) { stopped = true; break; }
+    if (refused.text != null) {
+      stopped = 'refused';
+      break;
+    }
+    if (t.requests >= LIMITS.moreRequests) {
+      const lo = R.leftover(t);
+      if (lo.ids || lo.threads) stopped = 'cap';
+      break;
+    }
     const req = R.takeNextRequest(t);
     if (!req) break;
     await sleep(LIMITS.requestGapMs);
     t.requests++;
     if (o.onMore) await o.onMore(t);
-    const url = req.kind === 'continue'
-      ? `${base}/comments/${postId}/_/${req.parent.slice(3)}/.json?raw_json=1&limit=500`
-      : `${base}/api/morechildren.json?api_type=json&link_id=t3_${postId}&children=${req.ids.join(',')}&raw_json=1&limit_children=false`;
+    const url = R.moreUrl(base, postId, req);
     try {
       const data = await redditJson(tabId, url);
       if (fetched) fetched.push({ url, data });
-      if (req.kind === 'continue') R.ingestContinue(t, data);
-      else R.ingestMoreChildren(t, data);
+      R.ingestAnswer(t, req, data);
+      failures = 0;
     } catch (e) {
       failures++;
       t.failed.push({ ...req, error: e.message });
       await say(`A "load more" request failed (${e.message}).`);
+      // Reddit's network-security block (403 with no Reddit reason): asking again only adds refusals
+      if (e.status === 403 && !e.reason) {
+        refused.text = e.message;
+        stopped = 'refused';
+        await say("Reddit refused that request, so RedAnt won't ask for more comments again in this run. Keeping what we have.");
+        break;
+      }
       if (failures >= 3) {
-        stopped = true;
+        stopped = 'failed';
         await say('Reddit stopped answering "load more" requests. Keeping what we have.');
         break;
       }
     }
   }
-  return { t, fetched, stopped };
+  return { t, fetched, stopped, refusal: refused.text || '' };
 }
 
 async function finishReddit(tab, rid, t, opts) {
@@ -265,7 +285,7 @@ async function finishReddit(tab, rid, t, opts) {
 
   const md = R.renderThread(t, {
     version: VERSION, capturedAt: utcStamp(), sourceUrl: cleanUrl(tab.url), focus: rid.commentId, mode: opts.mode,
-    stopped: opts.stopped, maxRequests: LIMITS.moreRequests, postMedia, commentMedia,
+    stopped: opts.stopped, refusal: opts.refusal, maxRequests: LIMITS.moreRequests, postMedia, commentMedia,
   });
   const pics = [...postMedia, ...commentMedia];
   return saveSnapshot(folder, md, pics,
@@ -472,7 +492,12 @@ async function savePosts(tab, run, folder, book, totals) {
 
 async function savePost(tab, run, p, folder, book, totals, label) {
   const say = (text) => step(`${label}: ${text}`);
-  const got = await readThread(tab.id, '', p.d.id, { say, onMore: (t) => say(`loading more comments (${fmtInt(t.index.size)} so far)…`) });
+  const refused = run.moreRefused;
+  const before = refused.text;
+  const got = await readThread(tab.id, '', p.d.id, {
+    say, refused, onMore: (t) => say(`loading more comments (${fmtInt(t.index.size)} so far)…`),
+  });
+  if (before == null && refused.text != null) refused.at = p.num;
   const t = got.t;
   R.numberTree(t);
   const postMedia = R.collectPostMedia(t.post, LIMITS.pictureCandidates);
@@ -481,7 +506,7 @@ async function savePost(tab, run, p, folder, book, totals, label) {
   await savePictureList(postMedia, folder, `${num}_post`, LIMITS.postPictures, book, { link: '../', label: `${label}: ` });
   await savePictureList(commentMedia, folder, `${num}_comment`, LIMITS.commentPictures, book, { link: '../', label: `${label}: ` });
   const md = R.renderThread(t, {
-    version: VERSION, capturedAt: utcStamp(), mode: 'json', stopped: got.stopped, maxRequests: LIMITS.moreRequests,
+    version: VERSION, capturedAt: utcStamp(), mode: 'json', stopped: got.stopped, refusal: got.refusal, maxRequests: LIMITS.moreRequests,
     sourceUrl: t.post.permalink ? `https://www.reddit.com${t.post.permalink}` : `https://www.reddit.com/comments/${p.d.id}/`,
     postMedia, commentMedia, imagesNote: 'Picture files are in the images folder one level up from this file.',
     partOf: `post [${p.num}] of ${fmtInt(run.posts.length)} in a snapshot of r/${run.sr.name}; the list of posts is ../index.md`,
@@ -494,7 +519,7 @@ async function savePost(tab, run, p, folder, book, totals, label) {
   totals.words += stats.words;
   totals.chars += stats.chars;
   const lo = R.leftover(t);
-  return { ok: true, comments: t.index.size, pictures: files, partial: got.stopped || lo.ids > 0 || lo.threads > 0 };
+  return { ok: true, comments: t.index.size, pictures: files, partial: !!got.stopped || lo.ids > 0 || lo.threads > 0 };
 }
 
 // A subreddit run asks Reddit from inside the tab it started in. If that tab has left Reddit,

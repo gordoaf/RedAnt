@@ -100,9 +100,11 @@ shortcut.
 ## How it reads Reddit
 
 It asks Reddit for the thread's data from inside your own tab, the same way the page itself does.
-Then it clicks "load more comments" for you: up to 40 extra requests, 1.2 seconds apart. If Reddit
-refuses the data request, it falls back to saving the comments showing on screen, and the file says
-so. Profiles are read 100 items at a time, up to Reddit's own limit of about 1,000.
+Then it fetches the comments hidden behind "load more" links: the thread again in a few other sort
+orders, then each still-missing comment's own page, up to 150 extra requests, 1.2 seconds apart. If
+Reddit refuses one of those, RedAnt stops asking for the rest of the run and the files say so. If
+Reddit refuses the thread's data, it falls back to saving the comments showing on screen, and the
+file says so. Profiles are read 100 items at a time, up to Reddit's own limit of about 1,000.
 
 For a subreddit, it reads the list of posts from the subreddit's own pages, the same pieces the page
 loads as you scroll (about 25 posts each, 1.2 seconds apart). Then it reads each post and its
@@ -110,8 +112,8 @@ comments the same way as a single thread.
 
 ## Limits
 
-- **Very big threads:** anything past 40 "load more" requests is skipped, and `snapshot.md` says how
-  much was left out.
+- **Very big threads:** anything past 150 extra requests is skipped, and the file says how much was
+  left out. A thread with a few thousand comments can take a few minutes.
 - **Pictures:** up to 40 new pictures for a post, 40 for its comments, 40 for a profile and 60 for
   any other page. The rest are listed with their addresses.
 - **Videos** aren't saved. You get a still frame and the link.

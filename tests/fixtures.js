@@ -47,13 +47,23 @@ export const initial = [
   ] } },
 ];
 
-// /api/morechildren reply for c3, c4, c5 (c5 deleted, so missing) - flat, with a nested "more"
-export const moreReply = { json: { errors: [], data: { things: [
-  { kind: 't1', data: { id: 'c3', name: 't1_c3', parent_id: `t3_${POST_ID}`, author: 'a3', body: 'copy trading who?', score: 10, created_utc: 1763500400, replies: '', depth: 0 } },
-  { kind: 't1', data: { id: 'c3a', name: 't1_c3a', parent_id: 't1_c3', author: 'a3b', body: 'see [this chart](https://i.imgur.com/XyZ.jpg) and https://i.imgur.com/XyZ.gifv', score: 2, created_utc: 1763500500, replies: '', depth: 1 } },
-  { kind: 't1', data: { id: 'c4', name: 't1_c4', parent_id: `t3_${POST_ID}`, author: 'a4', body: 'gl', score: -3, created_utc: 1763500600, replies: '', depth: 0 } },
-  { kind: 'more', data: { count: 1, name: 't1_c6', id: 'c6', parent_id: 't1_c4', depth: 1, children: ['c6'] } },
-] } } };
+// A comment's own page (/comments/POST/_/ID/.json): [post listing, that comment with its replies]
+const own = (comment) => [initial[0], { kind: 'Listing', data: { children: [comment] } }];
+export const c3Page = own({ kind: 't1', data: {
+  id: 'c3', name: 't1_c3', parent_id: `t3_${POST_ID}`, author: 'a3', body: 'copy trading who?', score: 10, created_utc: 1763500400, depth: 0,
+  replies: { kind: 'Listing', data: { children: [
+    { kind: 't1', data: { id: 'c3a', name: 't1_c3a', parent_id: 't1_c3', author: 'a3b', body: 'see [this chart](https://i.imgur.com/XyZ.jpg) and https://i.imgur.com/XyZ.gifv', score: 2, created_utc: 1763500500, replies: '', depth: 1 } },
+  ] } },
+} });
+// c4's page still hides one reply (c6) behind its own "load more"
+export const c4Page = own({ kind: 't1', data: {
+  id: 'c4', name: 't1_c4', parent_id: `t3_${POST_ID}`, author: 'a4', body: 'gl', score: -3, created_utc: 1763500600, depth: 0,
+  replies: { kind: 'Listing', data: { children: [
+    { kind: 'more', data: { count: 1, name: 't1_c6', id: 'c6', parent_id: 't1_c4', depth: 1, children: ['c6'] } },
+  ] } },
+} });
+export const c6Page = own({ kind: 't1', data: {
+  id: 'c6', name: 't1_c6', parent_id: 't1_c4', author: 'a6', body: 'six', score: 1, created_utc: 1763500650, depth: 0, replies: '' } });
 
 // "continue this thread" reply for c1a: the comment again, now with its deeper replies
 export const continueReply = [

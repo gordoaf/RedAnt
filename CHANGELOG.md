@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+- Comments hidden behind "load more" links are loaded again. Reddit now refuses the request RedAnt
+  used for them, so big threads stopped at the first ~500 comments. RedAnt now asks the same way it
+  asks for the thread itself: the thread in a few other sort orders, then each still-missing
+  comment's own page. Up to 150 extra requests per post (each one is still spaced out).
+- If Reddit refuses a request for more comments anyway, RedAnt stops asking for the rest of that run
+  instead of collecting refusals, and `index.md` and each post file say so.
+
 ## 0.3.0
 
 - Whole subreddits: click RedAnt on `reddit.com/r/NAME`, pick a date, and it saves every post from

@@ -60,34 +60,67 @@ try {
   check('initial: pending = more + continue', t.pending.length === 2 && t.pending.some((p) => p.kind === 'continue' && p.parent === 't1_c1a'), JSON.stringify(t.pending));
 
   const r1 = R.takeNextRequest(t);
-  check('next: shallowest first (top-level more)', r1 && r1.kind === 'more' && r1.ids.join() === 'c3,c4,c5', JSON.stringify(r1));
-  R.ingestMoreChildren(t, clone(F.moreReply));
-  check('more: roots now c1,c2,c3,c4', t.roots.map((n) => n.id).join() === 'c1,c2,c3,c4', t.roots.map((n) => n.id).join());
-  check('more: c3a under c3', t.index.get('c3').children.map((n) => n.id).join() === 'c3a');
+  check('next: shallowest first, a hidden top-level comment\'s own page', r1 && r1.kind === 'sub' && r1.id === 'c3' && r1.one, JSON.stringify(r1));
+  check('url: a comment\'s own page', R.moreUrl('', 'abc123', r1) === '/comments/abc123/_/c3/.json?raw_json=1&limit=500', R.moreUrl('', 'abc123', r1));
+  check('url: the thread itself', R.threadUrl('https://old.reddit.com', 'abc123') === 'https://old.reddit.com/comments/abc123/.json?raw_json=1&limit=500');
+  check('url: never Reddit\'s own load-more request', !/morechildren|\/api\//.test(R.moreUrl('', 'p', r1) + R.moreUrl('', 'p', { kind: 'sort', sort: 'new' })));
+  check('answer: 2 new comments', R.ingestAnswer(t, r1, clone(F.c3Page)) === 2);
+  check('answer: c3a under c3', t.index.get('c3').children.map((n) => n.id).join() === 'c3a');
   const r2 = R.takeNextRequest(t);
-  check('next: depth-1 more before depth-2 continue', r2 && r2.kind === 'more' && r2.ids.join() === 'c6', JSON.stringify(r2));
-  t.failed.push({ ...r2, error: 'HTTP 500' }); // pretend it failed
+  check('next: c4', r2 && r2.kind === 'sub' && r2.id === 'c4', JSON.stringify(r2));
+  R.ingestAnswer(t, r2, clone(F.c4Page));
+  check('answer: roots now c1,c2,c3,c4', t.roots.map((n) => n.id).join() === 'c1,c2,c3,c4', t.roots.map((n) => n.id).join());
   const r3 = R.takeNextRequest(t);
-  check('next: continue thread', r3 && r3.kind === 'continue' && r3.parent === 't1_c1a', JSON.stringify(r3));
-  R.ingestContinue(t, clone(F.continueReply));
+  check('next: c5', r3 && r3.kind === 'sub' && r3.id === 'c5', JSON.stringify(r3));
+  t.failed.push({ ...r3, error: 'HTTP 500' }); // pretend it failed
+  const r4 = R.takeNextRequest(t);
+  check('next: reply hidden under c4 (c4 already read) = its own page, before the deeper chain', r4 && r4.kind === 'sub' && r4.id === 'c6' && r4.one, JSON.stringify(r4));
+  R.ingestAnswer(t, r4, clone(F.c6Page));
+  check('answer: c6 under c4', t.index.get('c4').children.map((n) => n.id).join() === 'c6');
+  const r5 = R.takeNextRequest(t);
+  check('next: continue thread = c1a\'s own page', r5 && r5.kind === 'sub' && r5.id === 'c1a' && r5.chain, JSON.stringify(r5));
+  R.ingestAnswer(t, r5, clone(F.continueReply));
   check('continue: c1a not duplicated', t.index.get('c1').children.filter((n) => n.id === 'c1a').length === 1);
   check('continue: kept original c1a text', t.index.get('c1a').body.startsWith('Here you go'));
   check('continue: deep reply attached', t.index.get('c1a').children.map((n) => n.id).join() === 'c1a1');
   check('next: nothing left', R.takeNextRequest(t) === null);
-  check('leftover counts failed request', JSON.stringify(R.leftover(t)) === '{"ids":1,"threads":0}', JSON.stringify(R.leftover(t)));
+  check('leftover counts the failed comment', JSON.stringify(R.leftover(t)) === '{"ids":1,"threads":0}', JSON.stringify(R.leftover(t)));
 
   let threw = false;
-  try { R.ingestMoreChildren(t, { json: { errors: [['RATELIMIT', 'slow down']] } }); } catch (e) { threw = /RATELIMIT/.test(e.message); }
-  check('more: error reply raises a clear error', threw);
+  try { R.ingestAnswer(t, r1, { json: { errors: [['RATELIMIT', 'slow down']] } }); } catch (e) { threw = /unexpected reply/.test(e.message); }
+  check('answer: junk reply raises a clear error', threw);
   threw = false;
   try { R.newThread({ nope: 1 }); } catch { threw = true; }
   check('newThread rejects junk', threw);
 
-  // big "more" gets split into 100-id requests
-  const tb = R.newThread([F.initial[0], { data: { children: [{ kind: 'more', data: { count: 250, parent_id: 't3_x', depth: 0, children: Array.from({ length: 250 }, (_, i) => `id${i}`) } }] } }]);
-  const sizes = [];
-  for (let q; (q = R.takeNextRequest(tb));) sizes.push(q.ids.length);
-  check('more: 250 ids -> 100,100,50', sizes.join() === '100,100,50', sizes.join());
+  // q_many hidden top-level comments: the thread in other orders first, until one brings few new ones
+  const q_many = Array.from({ length: 250 }, (_, i) => `id${i}`);
+  const q_tops = (ids, extraMore = null) => [F.initial[0], { data: { children: [
+    ...ids.map((id) => ({ kind: 't1', data: { id, parent_id: 't3_x', author: 'u', body: id, depth: 0, replies: '' } })),
+    ...(extraMore ? [{ kind: 'more', data: { count: extraMore.length, parent_id: 't3_x', depth: 0, children: extraMore } }] : []),
+  ] } }];
+  const q_tb = R.newThread([F.initial[0], { data: { children: [{ kind: 'more', data: { count: 250, parent_id: 't3_x', depth: 0, children: q_many } }] } }]);
+  const q_s1 = R.takeNextRequest(q_tb);
+  check('sorts: first the thread sorted by new', q_s1 && q_s1.kind === 'sort' && q_s1.sort === 'new', JSON.stringify(q_s1));
+  check('url: thread in another order', R.moreUrl('', 'x', q_s1) === '/comments/x/.json?raw_json=1&limit=500&sort=new');
+  R.ingestAnswer(q_tb, q_s1, q_tops(q_many.slice(200), q_many.slice(0, 200))); // 50 new, and lists the rest again
+  check('sorts: a re-listed "load more" joins the one already waiting', q_tb.pending.length === 1 && q_tb.pending[0].ids.length === 250, JSON.stringify(q_tb.pending.map((p) => p.ids.length)));
+  const q_s2 = R.takeNextRequest(q_tb);
+  check('sorts: then by old', q_s2 && q_s2.kind === 'sort' && q_s2.sort === 'old' && q_tb.pending[0].ids.length === 200, JSON.stringify(q_s2));
+  R.ingestAnswer(q_tb, q_s2, q_tops(q_many.slice(0, 5))); // only 5 new: the other orders have run dry
+  const q_s3 = R.takeNextRequest(q_tb);
+  check('sorts: few new ones -> no more orders, each comment\'s own page', q_s3 && q_s3.kind === 'sub' && q_s3.id === 'id5' && q_tb.sorts.length === 0, JSON.stringify(q_s3));
+  let q_asked = 1;
+  while (R.takeNextRequest(q_tb)) q_asked++;
+  check('sorts: then one page per still-hidden comment, none twice', q_asked === 195, String(q_asked));
+
+  // replies hidden under a comment that hasn't been read on its own yet: that comment's page first
+  const tdeep = R.newThread([F.initial[0], { data: { children: [{ kind: 't1', data: { id: 'k1', parent_id: 't3_x', author: 'u', body: 'b', depth: 0,
+    replies: { kind: 'Listing', data: { children: [{ kind: 'more', data: { count: 2, parent_id: 't1_k1', depth: 1, children: ['k2', 'k3'] } }] } } } }] } }]);
+  const d1 = R.takeNextRequest(tdeep);
+  check('deep: the parent comment\'s own page', d1 && d1.kind === 'sub' && d1.id === 'k1' && !d1.one, JSON.stringify(d1));
+  const d2 = R.takeNextRequest(tdeep);
+  check('deep: still hidden after that -> each one\'s page', d2 && d2.id === 'k2' && R.takeNextRequest(tdeep)?.id === 'k3' && R.takeNextRequest(tdeep) === null, JSON.stringify(d2));
 
   R.numberTree(t);
   const nums = ['c1', 'c1a', 'c1a1', 'c1b', 'c2', 'c3', 'c3a', 'c4'].map((id) => `${id}=${t.index.get(id).num}`).join(' ');
@@ -127,7 +160,7 @@ try {
   const has = (s) => rendered.includes(s);
   check('md: title', rendered.startsWith('# My first month of trading, AMA\n'));
   check('md: facts', has('- **Subreddit:** r/Daytrading') && has('- **Posted by:** u/trader1 (flair: Futures)') && has('- **Score:** 1,234 (87% upvoted)'));
-  check('md: comment count', has("- **Comments:** 8 saved (Reddit's count: 12"), rendered.match(/Comments:\*\*.*/)?.[0]);
+  check('md: comment count', has("- **Comments:** 9 saved (Reddit's count: 12"), rendered.match(/Comments:\*\*.*/)?.[0]);
   check('md: no Links-to for a gallery', !has('Links to'));
   check('md: post link swapped for file', has('Here is my P&L [picture: images/post_03.png]'));
   check('md: post pictures list', has('1. images/post_01.png — gallery picture 1 of 3') && has('2. NOT SAVED (HTTP 404) — gallery picture 2 of 3'));
@@ -140,6 +173,11 @@ try {
   check('md: linked comment marked', has('[3] u/a3 (THE COMMENT THE LINK POINTED TO)'));
   check('md: negative score', has('[4] u/a4 · -3 pts'));
   check('md: not-saved section', has('## Not saved') && has('about 1 comment behind "load more" links') && has('[1.2] u/[deleted] · 1 pt ·'));
+  check('md: not-saved says nothing about stopping when it didn\'t', !has('RedAnt stops after') && !has('refused'));
+  const refusedMd = R.renderThread(t, { version: 'v', capturedAt: 'now', sourceUrl: 's', mode: 'json', stopped: 'refused', refusal: 'HTTP 403 — Reddit said: "Blocked"', maxRequests: 150 });
+  check('md: refused says what Reddit said', refusedMd.includes('Reddit refused RedAnt\'s requests for more comments (HTTP 403 — Reddit said: "Blocked"), so RedAnt stopped asking.'), refusedMd.match(/Some replies.*/)?.[0]);
+  const capMd = R.renderThread(t, { version: 'v', capturedAt: 'now', sourceUrl: 's', mode: 'json', stopped: 'cap', maxRequests: 150 });
+  check('md: cap says the limit', capMd.includes('RedAnt stops after 150 extra requests per post'), capMd.match(/Some replies.*/)?.[0]);
   check('md: picture index', has('## Picture files') && has('- images/comment_02.jpg — in comment [3.1] by u/a3b — original: https://i.imgur.com/XyZ.jpg'));
   check('md: no junk values', !/undefined|NaN|\[object /.test(rendered), rendered.match(/.*(undefined|NaN|\[object ).*/)?.[0]);
   check('md: no triple blank lines', !/\n\n\n/.test(rendered));
@@ -403,6 +441,12 @@ try {
     U.fromEpoch(since + 3000)) && capIdx.includes("top-post lists (the past week, the past month)") && capIdx.includes('less popular posts from before'),
     capIdx.match(/Note:.*/)?.[0]);
   check('index: stop note', capIdx.includes('- **Stopped:** You stopped RedAnt after 3 of 5 posts.'));
+  check("index: no cut-short line when Reddit didn't refuse", !capIdx.includes('Comments cut short'));
+  run.moreRefused = { text: 'HTTP 403 — Reddit said: "Blocked"', at: 2 };
+  const refIdx = S.renderIndex(run, { version: 'v', capturedAt: 'now', sourceUrl: 's', pictureFiles: 0 });
+  check('index: says from which post big threads were cut short', refIdx.includes('- **Comments cut short:** Reddit refused RedAnt\'s requests for more comments at post [2] (HTTP 403 — Reddit said: "Blocked"), so RedAnt stopped asking.'),
+    refIdx.match(/Comments cut short.*/)?.[0]);
+  run.moreRefused = {};
   run.newEnd = 'all';
   run.listed = 5;
   const pageAll = S.renderIndex(run, { version: 'v', capturedAt: 'now', sourceUrl: 's' });
